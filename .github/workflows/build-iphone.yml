@@ -1,0 +1,52 @@
+name: Build PhoneBox for iPhone
+on:
+  push:
+    paths:
+      - .github/workflows/build-iphone.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Check out PhoneBox 0.10.6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ersinkoc/phonebox
+          ref: a24551361040bc443ab315dc64aef789e900efd7
+          persist-credentials: false
+      - name: Generate the Xcode project
+        working-directory: ios/PhoneBox
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build for a physical iPhone
+        working-directory: ios/PhoneBox
+        run: |
+          xcodebuild -project PhoneBox.xcodeproj -scheme PhoneBox -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Verify and package the unsigned app
+        working-directory: ios/PhoneBox
+        run: |
+          set -euo pipefail
+          app=build/Build/Products/Release-iphoneos/PhoneBox.app
+          test -s "$app/www/index.html"
+          test -s "$app/www/main.js"
+          test -s "$app/PanelShim.js"
+          test "$(plutil -extract DTPlatformName raw -o - "$app/Info.plist")" = iphoneos
+          test "$(plutil -extract MinimumOSVersion raw -o - "$app/Info.plist")" = 15.0
+          xcrun lipo "$app/PhoneBox" -verify_arch arm64
+          mkdir Payload
+          ditto "$app" Payload/PhoneBox.app
+          ditto -c -k --keepParent Payload PhoneBox-0.10.6-iphoneos.ipa
+          unzip -tq PhoneBox-0.10.6-iphoneos.ipa
+      - name: Upload the IPA for local signing
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: PhoneBox-0.10.6-iphoneos
+          path: ios/PhoneBox/PhoneBox-0.10.6-iphoneos.ipa
+          if-no-files-found: error
+          retention-days: 7
